@@ -46,7 +46,7 @@ def main():
         segments = (row[:1], row[1:2], row[2:reference_end], row[reference_end:reference_end + 1], row[reference_end + 1:])
         print(" | ".join(" ".join(map(str, segment)) for segment in segments))
 
-    embedding = OctupleEmbedding(dataset.tokenizer)
+    embedding = OctupleEmbedding([len(vocab) for vocab in tokenizer.vocab])
     with torch.no_grad():
         reference_vectors = embedding(batch["reference_ids"])
         performance_vectors = embedding(batch["performance_ids"])

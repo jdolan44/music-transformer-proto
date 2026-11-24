@@ -1,7 +1,7 @@
 import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 import torch
 from miditok import Octuple
@@ -45,46 +45,59 @@ class PracticeDataset(Dataset[PracticeExample]):
         tokenizer: Octuple, # tech debt note: tokenizer should be generalized
         goal: str,
     ):
-        # load json
+        #gets all performances for the split
         manifest_path = Path(manifest_path)
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = self._load_manifest(manifest_path)
+        performances = self._get_performances_for_split(manifest, split)
 
-        # load all performances
-        rows = [row for row in manifest["performances"] if row["split"] == split]
-        if not rows:
-            raise ValueError(f"No performances found for split {split!r}")
-
-        # Assign IDs from the full manifest so every split uses the same mapping.
+        # Assign goal IDs from the full manifest so every split uses the same mapping.
+        # structure: {"missed_pitch": 0, "late_onset": 1, ...}
         self.goal_to_id = {
             name: index
             for index, name in enumerate(manifest["metadata"]["error_categories"])
         }
         if goal not in self.goal_to_id:
             raise ValueError(f"Unknown practice goal {goal!r}")
+        
         self.tokenizer = tokenizer
 
         # Several takes can share a reference. Cache by path during initialization
         # so each MIDI is tokenized once within this dataset.
-        midi_ids: dict[Path, Tensor] = {}
+        midi_cache: dict[Path, Tensor] = {}
         self.examples: list[PracticeExample] = []
-        for row in rows:
-            reference_path = manifest_path.parent / row["reference_midi"]
-            performance_path = manifest_path.parent / row["performance_midi"]
-            reference_ids = self._tokenize_midi(reference_path, midi_ids)
-            performance_ids = self._tokenize_midi(performance_path, midi_ids)
+        for performance in performances:
+            reference_path = manifest_path.parent / performance["reference_midi"]
+            performance_path = manifest_path.parent / performance["performance_midi"]
+            reference_ids = self._tokenize_midi_with_cache(reference_path, midi_cache)
+            performance_ids = self._tokenize_midi_with_cache(performance_path, midi_cache)
 
             self.examples.append(
                 PracticeExample(
                     reference_ids=reference_ids,
                     performance_ids=performance_ids,
                     goal_id=self.goal_to_id[goal],
-                    targets=_build_targets(
-                        row["errors"], goal, len(reference_ids), reference_path
+                    targets=self._build_targets(
+                        performance["errors"], goal, len(reference_ids), reference_path
                     ),
                 )
             )
 
-    def _tokenize_midi(self, path: Path, cache: dict[Path, Tensor]) -> Tensor:
+    def _load_manifest(self, path: Path) -> dict[str, Any]:
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _get_performances_for_split(
+        self, manifest: dict[str, Any], split: str
+    ) -> list[dict[str, Any]]:
+        performances = [
+            performance
+            for performance in manifest["performances"]
+            if performance["split"] == split
+        ]
+        if not performances:
+            raise ValueError(f"No performances found for split {split!r}")
+        return performances
+
+    def _tokenize_midi_with_cache(self, path: Path, cache: dict[Path, Tensor]) -> Tensor:
         if path not in cache:
             sequences = self.tokenizer(path)
             if len(sequences) != 1 or not sequences[0].ids:
@@ -98,20 +111,20 @@ class PracticeDataset(Dataset[PracticeExample]):
     def __getitem__(self, index: int) -> PracticeExample:
         return self.examples[index]
 
-
-def _build_targets(
-    errors: Iterable[tuple[int, str]],
-    goal: str,
-    note_count: int,
-    reference_path: Path,
-) -> Tensor:
-    targets = torch.zeros(note_count, dtype=torch.bool)
-    for note_index, error_type in errors:
-        if not 0 <= note_index < note_count:
-            raise ValueError(f"Invalid reference note index {note_index} in {reference_path}")
-        if error_type == goal:
-            targets[note_index] = True
-    return targets
+    def _build_targets(
+        self,
+        errors: Iterable[tuple[int, str]],
+        goal: str,
+        note_count: int,
+        reference_path: Path,
+    ) -> Tensor:
+        targets = torch.zeros(note_count, dtype=torch.bool)
+        for note_index, error_type in errors:
+            if not 0 <= note_index < note_count:
+                raise ValueError(f"Invalid reference note index {note_index} in {reference_path}")
+            if error_type == goal:
+                targets[note_index] = True
+        return targets
 
 
 def _pad_notes(sequences: list[Tensor]) -> tuple[Tensor, Tensor]:

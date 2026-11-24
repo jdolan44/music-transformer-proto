@@ -1,19 +1,17 @@
-from pathlib import Path
+from collections.abc import Sequence
 
 import torch
-from miditok import Octuple
 from torch import Tensor, nn
-
-from octuple_tokenizer import create_octuple_tokenizer
 
 
 class OctupleEmbedding(nn.Module):
     """Embed each Octuple note as one vector by summing its field embeddings."""
 
-    def __init__(self, tokenizer: Octuple, embedding_dim: int = 64):
+    def __init__(self, vocab_sizes: Sequence[int], embedding_dim: int = 64):
+        """Accept one vocabulary size per field in token column order."""
         super().__init__()
         self.field_embeddings = nn.ModuleList(
-            nn.Embedding(len(vocab), embedding_dim) for vocab in tokenizer.vocab
+            nn.Embedding(size, embedding_dim) for size in vocab_sizes
         )
 
     def forward(self, token_ids: Tensor) -> Tensor:
@@ -29,11 +27,15 @@ class OctupleEmbedding(nn.Module):
 
 
 def main():
+    from pathlib import Path
+
+    from octuple_tokenizer import create_octuple_tokenizer
+
     midi_path = Path(__file__).resolve().parent / "data/prototype/reference/g_major_scale.mid"
     tokenizer = create_octuple_tokenizer()
     sequence = tokenizer(midi_path)[0]
     token_ids = torch.tensor(sequence.ids, dtype=torch.long)
-    embedding = OctupleEmbedding(tokenizer)
+    embedding = OctupleEmbedding([len(vocab) for vocab in tokenizer.vocab])
 
     note_vectors = embedding(token_ids)
     print(f"{midi_path.name}: {tuple(token_ids.shape)} token IDs -> {tuple(note_vectors.shape)} note embeddings")
