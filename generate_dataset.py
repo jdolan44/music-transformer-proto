@@ -107,7 +107,14 @@ def generate():
                     }
                     rows.append(row)
 
-    (ROOT / "manifest.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    manifest = {
+        "metadata": {
+            "exercise_categories": list(EXERCISES),
+            "error_categories": sorted({error_type for row in rows for _, error_type in row["errors"]}),
+        },
+        "performances": rows,
+    }
+    (ROOT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
