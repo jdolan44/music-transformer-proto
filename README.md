@@ -10,7 +10,7 @@
 | Validation | 6 | 30 |
 | Test | 6 | 30 |
 
-The manifest assigns splits by tonic, so each exercise and all of its variants stay together. MIDI paths are relative to the manifest directory.
+The manifest's top-level `metadata` lists `exercise_categories` (the values used in `family`) and `error_categories` (the labels used in `errors`). The `performances` array holds the individual rows. The manifest assigns splits by tonic, so each exercise and all of its variants stay together. MIDI paths are relative to the manifest directory.
 
 Each row's `errors` array holds `[note_index, error_type]` pairs, indexed from zero in reference onset order. For example, `[[3, "wrong_pitch"], [3, "late_onset"]]` marks both errors on the fourth note. A clean performance has `"errors": []`.
 
