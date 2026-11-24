@@ -34,7 +34,7 @@ def main():
     loss_fn = nn.BCEWithLogitsLoss()
 
     model.train()
-    num_epochs = 1000
+    num_epochs = 200
     for epoch in range(1, num_epochs):
         loss_sum = note_count = 0
         for batch in train_loader:

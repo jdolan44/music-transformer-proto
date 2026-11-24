@@ -6,8 +6,8 @@ from collections.abc import Sequence
 import torch
 from torch import Tensor, nn
 
+from note_embedding import NoteEmbedding
 from octuple_dataset import PracticeBatch
-from octuple_embedding import OctupleEmbedding
 
 
 class PracticeInputEmbedding(nn.Module):
@@ -15,7 +15,7 @@ class PracticeInputEmbedding(nn.Module):
 
     def __init__(self, vocab_sizes: Sequence[int], num_goals: int, embedding_dim: int):
         super().__init__()
-        self.notes = OctupleEmbedding(vocab_sizes, embedding_dim)
+        self.notes = NoteEmbedding(vocab_sizes, embedding_dim)
         self.goals = nn.Embedding(num_goals, embedding_dim)
         self.markers = nn.Parameter(torch.empty(2, embedding_dim))
         nn.init.normal_(self.markers)

@@ -1,8 +1,8 @@
 import torch
 from torch.utils.data import DataLoader, Subset
 
+from note_embedding import NoteEmbedding
 from octuple_dataset import PracticeDataset, collate_practice_batch
-from octuple_embedding import OctupleEmbedding
 from octuple_tokenizer import create_octuple_tokenizer
 
 
@@ -46,11 +46,11 @@ def main():
         segments = (row[:1], row[1:2], row[2:reference_end], row[reference_end:reference_end + 1], row[reference_end + 1:])
         print(" | ".join(" ".join(map(str, segment)) for segment in segments))
 
-    embedding = OctupleEmbedding([len(vocab) for vocab in tokenizer.vocab])
+    embedding = NoteEmbedding([len(vocab) for vocab in tokenizer.vocab])
     with torch.no_grad():
         reference_vectors = embedding(batch["reference_ids"])
         performance_vectors = embedding(batch["performance_ids"])
-    print("\nAfter OctupleEmbedding (batch, padded notes, embedding width)")
+    print("\nAfter NoteEmbedding (batch, padded notes, embedding width)")
     print(f"  reference   {tuple(reference_vectors.shape)}")
     print(f"  performance {tuple(performance_vectors.shape)}")
 
