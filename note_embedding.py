@@ -31,15 +31,21 @@ def main():
 
     from octuple_tokenizer import OctupleTokenizer
 
+    # find path of one midi file
     midi_path = Path(__file__).resolve().parent / "data/prototype/reference/g_major_scale.mid"
+
+    # tokenize the midi
     tokenizer = OctupleTokenizer()
     sequence = tokenizer.tokenize_midi(midi_path)[0]
-    token_ids = torch.tensor(sequence.ids, dtype=torch.long)
-    embedding = NoteEmbedding([len(vocab) for vocab in tokenizer.vocab])
 
+    #convert tokens into a tensor
+    token_ids = torch.tensor(sequence.ids, dtype=torch.long)
+
+    #embed
+    embedding = NoteEmbedding([len(vocab) for vocab in tokenizer.vocab])
     note_vectors = embedding(token_ids)
+    
     print(f"{midi_path.name}: {tuple(token_ids.shape)} token IDs -> {tuple(note_vectors.shape)} note embeddings")
-    print(note_vectors)
 
 
 if __name__ == "__main__":
