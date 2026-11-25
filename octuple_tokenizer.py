@@ -3,18 +3,25 @@ from pathlib import Path
 from miditok import Octuple, TokenizerConfig, TokSequence
 
 
-def create_octuple_tokenizer() -> Octuple:
-    config = TokenizerConfig(
-        beat_res={(0, 16): 8},
-        use_velocities=False,
-        use_time_signatures=False,
-    )
-    return Octuple(config)
+class OctupleTokenizer:
+    """MidiTok's Octuple tokenizer with the project's token settings."""
 
+    def __init__(self) -> None:
+        self._tokenizer = Octuple(
+            TokenizerConfig(
+                beat_res={(0, 16): 8},
+                use_velocities=False,
+                use_time_signatures=False,
+            )
+        )
 
-def tokenize_midi(midi_path: str | Path) -> list[TokSequence]:
-    """Return the Octuple token sequences for a MIDI file."""
-    return create_octuple_tokenizer()(Path(midi_path))
+    @property
+    def vocab(self) -> list[dict[str, int]]:
+        return self._tokenizer.vocab
+
+    def tokenize_midi(self, midi_path: str | Path) -> list[TokSequence]:
+        """Return the Octuple token sequences for a MIDI file."""
+        return self._tokenizer.encode(Path(midi_path))
 
 
 def main():
@@ -25,7 +32,7 @@ def main():
         / "reference"
         / "g_major_scale.mid"
     )
-    sequences = tokenize_midi(midi_path)
+    sequences = OctupleTokenizer().tokenize_midi(midi_path)
 
     print(f"Octuple tokens for {midi_path.name}")
     for sequence in sequences:

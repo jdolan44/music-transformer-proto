@@ -5,8 +5,8 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from music_transformer import MusicTransformer
-from octuple_dataset import PracticeDataset, collate_practice_batch
-from octuple_tokenizer import create_octuple_tokenizer
+from practice_dataset import PracticeDataset, collate_practice_batch
+from octuple_tokenizer import OctupleTokenizer
 
 
 def main():
@@ -16,7 +16,7 @@ def main():
 
     torch.manual_seed(0)
     device = torch.device("cuda")
-    tokenizer = create_octuple_tokenizer()
+    tokenizer = OctupleTokenizer()
     train = PracticeDataset(split="train", tokenizer=tokenizer, goal=goal)
     test = PracticeDataset(split="test", tokenizer=tokenizer, goal=goal)
     train_loader = DataLoader(train, batch_size=16, shuffle=True, collate_fn=collate_practice_batch)
@@ -26,7 +26,7 @@ def main():
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
     error_notes = sum(example["targets"].sum().item() for example in train)
     total_notes = sum(example["targets"].numel() for example in train)
-    positive_weight = (total_notes - error_notes) / max(1, error_notes)
+    positive_weight = 1.0 # (total_notes - error_notes) / max(1, error_notes)
     train_loss_fn = nn.BCEWithLogitsLoss(
         pos_weight=torch.tensor(positive_weight, device=device)
     )

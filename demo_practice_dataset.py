@@ -2,12 +2,12 @@ import torch
 from torch.utils.data import DataLoader, Subset
 
 from note_embedding import NoteEmbedding
-from octuple_dataset import PracticeDataset, collate_practice_batch
-from octuple_tokenizer import create_octuple_tokenizer
+from practice_dataset import PracticeDataset, collate_practice_batch
+from octuple_tokenizer import OctupleTokenizer
 
 
 def main():
-    tokenizer = create_octuple_tokenizer()
+    tokenizer = OctupleTokenizer()
     dataset = PracticeDataset(split="train", tokenizer=tokenizer, goal="late_onset")
 
     # Pick a take with a timing error and a different-length take to show padding.

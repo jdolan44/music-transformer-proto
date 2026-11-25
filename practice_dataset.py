@@ -1,15 +1,28 @@
+"""
+    Torch-implemented Dataset for music practice examples.
+
+    Data is pre-loaded and tokenized (via passed in tokenizer)
+
+    Structure of each example: [goal] [ref] [notes...] [perf] [notes...]
+
+    Each batch will have the same token length, and give padding information for each example. 
+"""
 import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Protocol, TypedDict
 
 import torch
-from miditok import Octuple
+from miditok import TokSequence
 from torch import Tensor
 from torch.nn.utils.rnn import pad_sequence
 from torch.utils.data import Dataset
 
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "data/prototype/manifest.json"
+
+
+class MidiTokenizer(Protocol):
+    def tokenize_midi(self, midi_path: str | Path) -> list[TokSequence]: ...
 
 
 class PracticeExample(TypedDict):
@@ -42,7 +55,7 @@ class PracticeDataset(Dataset[PracticeExample]):
         manifest_path: str | Path = DEFAULT_MANIFEST,
         *,
         split: str,
-        tokenizer: Octuple, # tech debt note: tokenizer should be generalized
+        tokenizer: MidiTokenizer,
         goal: str,
     ):
         #gets all performances for the split
@@ -99,9 +112,9 @@ class PracticeDataset(Dataset[PracticeExample]):
 
     def _tokenize_midi_with_cache(self, path: Path, cache: dict[Path, Tensor]) -> Tensor:
         if path not in cache:
-            sequences = self.tokenizer(path)
+            sequences = self.tokenizer.tokenize_midi(path)
             if len(sequences) != 1 or not sequences[0].ids:
-                raise ValueError(f"Expected one nonempty Octuple sequence in {path}")
+                raise ValueError(f"Expected one nonempty token sequence in {path}")
             cache[path] = torch.tensor(sequences[0].ids, dtype=torch.long)
         return cache[path]
 

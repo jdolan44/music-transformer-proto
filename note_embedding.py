@@ -29,11 +29,11 @@ class NoteEmbedding(nn.Module):
 def main():
     from pathlib import Path
 
-    from octuple_tokenizer import create_octuple_tokenizer
+    from octuple_tokenizer import OctupleTokenizer
 
     midi_path = Path(__file__).resolve().parent / "data/prototype/reference/g_major_scale.mid"
-    tokenizer = create_octuple_tokenizer()
-    sequence = tokenizer(midi_path)[0]
+    tokenizer = OctupleTokenizer()
+    sequence = tokenizer.tokenize_midi(midi_path)[0]
     token_ids = torch.tensor(sequence.ids, dtype=torch.long)
     embedding = NoteEmbedding([len(vocab) for vocab in tokenizer.vocab])
 
