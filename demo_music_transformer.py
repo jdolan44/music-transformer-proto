@@ -22,11 +22,11 @@ def main():
     train_loader = DataLoader(train, batch_size=16, shuffle=True, collate_fn=collate_practice_batch)
 
     vocab_sizes = [len(vocab) for vocab in tokenizer.vocab]
-    model = MusicTransformer(vocab_sizes, len(train.goal_to_id)).to(device)
+    model = MusicTransformer(vocab_sizes, len(train.goal_to_id), num_layers=8).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
     error_notes = sum(example["targets"].sum().item() for example in train)
     total_notes = sum(example["targets"].numel() for example in train)
-    positive_weight = 1.0 # (total_notes - error_notes) / max(1, error_notes)
+    positive_weight = (total_notes - error_notes) / max(1, error_notes)
     train_loss_fn = nn.BCEWithLogitsLoss(
         pos_weight=torch.tensor(positive_weight, device=device)
     )

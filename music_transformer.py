@@ -7,7 +7,7 @@ import torch
 from torch import Tensor, nn
 
 from note_embedding import NoteEmbedding
-from octuple_dataset import PracticeBatch
+from practice_dataset import PracticeBatch
 
 
 class PracticeInputEmbedding(nn.Module):

@@ -9,7 +9,7 @@ class OctupleTokenizer:
     def __init__(self) -> None:
         self._tokenizer = Octuple(
             TokenizerConfig(
-                beat_res={(0, 16): 8},
+                beat_res={(0, 16): 16}, #resolution of a beat
                 use_velocities=False,
                 use_time_signatures=False,
             )
