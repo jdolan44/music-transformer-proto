@@ -1,5 +1,3 @@
-from argparse import ArgumentParser
-
 import torch
 from torch.nn import functional as F
 from torch.utils.data import ConcatDataset, DataLoader
@@ -8,18 +6,22 @@ from music_transformer import MusicTransformer
 from octuple_tokenizer import OctupleTokenizer
 from practice_dataset import PracticeDataset, collate_practice_batch
 
+# config for the training demo
+CONFIG = {
+    "epochs": 200,
+    "batch_size": 16,
+    "learning_rate": 1e-3,
+    "num_layers": 2,
+    "seed": 0,
+}
 
 EXAMPLE_NUMBERS = {"late_onset": (9, 10, 24, 25), "wrong_pitch": (2, 10, 22, 25)}
 
 
 def main():
-    parser = ArgumentParser(description="Train one model on both practice goals.")
-    parser.add_argument("--epochs", type=int, default=200)
-    args = parser.parse_args()
-    if args.epochs < 1:
-        parser.error("--epochs must be positive")
+    epochs = CONFIG["epochs"]
 
-    torch.manual_seed(0)
+    torch.manual_seed(CONFIG["seed"])
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     tokenizer = OctupleTokenizer()
     train_sets = {
@@ -28,15 +30,17 @@ def main():
     }
     train_loader = DataLoader(
         ConcatDataset(list(train_sets.values())),
-        batch_size=16,
+        batch_size=CONFIG["batch_size"],
         shuffle=True,
         collate_fn=collate_practice_batch,
     )
 
     goal_to_id = train_sets["late_onset"].goal_to_id
     vocab_sizes = [len(vocab) for vocab in tokenizer.vocab]
-    model = MusicTransformer(vocab_sizes, len(goal_to_id), num_layers=2).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    model = MusicTransformer(
+        vocab_sizes, len(goal_to_id), num_layers=CONFIG["num_layers"]
+    ).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=CONFIG["learning_rate"])
 
     positive_weights = torch.ones(len(goal_to_id), device=device)
     for goal, dataset in train_sets.items():
@@ -47,7 +51,7 @@ def main():
         print(f"Training {goal}: {errors}/{notes} error notes, positive weight {weight:.2f}")
 
     model.train()
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(1, epochs + 1):
         loss_sum = note_count = 0
         for batch in train_loader:
             batch = move_batch(batch, device)
@@ -64,7 +68,7 @@ def main():
             loss_sum += loss.item() * targets.numel()
             note_count += targets.numel()
 
-        if epoch % 10 == 0 or epoch == args.epochs:
+        if epoch % 10 == 0 or epoch == epochs:
             print(f"Epoch {epoch} train loss {loss_sum / note_count:.4f}")
 
     for goal, example_numbers in EXAMPLE_NUMBERS.items():
@@ -87,7 +91,9 @@ def move_batch(batch, device):
 
 @torch.inference_mode()
 def collect_predictions(model, dataset):
-    loader = DataLoader(dataset, batch_size=16, collate_fn=collate_practice_batch)
+    loader = DataLoader(
+        dataset, batch_size=CONFIG["batch_size"], collate_fn=collate_practice_batch
+    )
     model.eval()
     device = next(model.parameters()).device
     logits, targets = [], []
