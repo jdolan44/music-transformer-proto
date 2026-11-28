@@ -18,4 +18,6 @@ For training, load the MIDI pair and choose `wrong_pitch` or `late_onset` as the
 
 The manifest also records signed pitch changes in semitones and onset delays in MIDI ticks. Both MIDI files use 480 ticks per beat at 120 BPM. A short delay moves one note by 60 to 180 ticks. A long delay shifts the final three to six notes together by 2.25 to 4.25 beats, preserving note order and keeping the performance monophonic. Each reference note has one corresponding performance note.
 
-Regenerate the dataset with `python generate_dataset.py`.
+Mixed performances have two short delays separated by at least one on-time note. They also have one wrong pitch on a delayed note and one on an on-time note.
+
+Install the MIDI generator dependency with `python -m pip install pretty-midi`, then regenerate the dataset with `python generate_dataset.py`.

@@ -1,14 +1,19 @@
-"""Generate the paired MIDI dataset using only the Python standard library."""
+"""Generate the paired practice MIDI dataset and its error labels."""
 
 import json
 import random
-import struct
 from pathlib import Path
 
+import pretty_midi
+
 ROOT = Path(__file__).resolve().parent / "data" / "prototype"
+TEMPO_BPM = 120
 TICKS_PER_BEAT = 480
-STEP = 480
-DURATION = 240
+NOTE_SPACING_TICKS = TICKS_PER_BEAT
+NOTE_DURATION_TICKS = TICKS_PER_BEAT // 2
+SECONDS_PER_TICK = 60 / (TEMPO_BPM * TICKS_PER_BEAT)
+SHORT_DELAYS_TICKS = (60, 120, 180)
+VELOCITY = 80
 PITCH_CLASSES = "C C-sharp D E-flat E F F-sharp G A-flat A B-flat B".split()
 MAJOR = (0, 2, 4, 5, 7, 9, 11, 12)
 MINOR = (0, 2, 3, 5, 7, 8, 10, 12)
@@ -24,26 +29,57 @@ KEY_SPLITS = {
 }
 
 
-def vlq(value):
-    """Encode a MIDI delta time as a variable-length quantity."""
-    encoded = [value & 0x7F]
-    while value > 0x7F:
-        value >>= 7
-        encoded.append((value & 0x7F) | 0x80)
-    return bytes(reversed(encoded))
+def write_midi(relative_path, pitches, onset_ticks):
+    """Write one piano track, converting manifest ticks to seconds for pretty_midi."""
+    midi = pretty_midi.PrettyMIDI(initial_tempo=TEMPO_BPM, resolution=TICKS_PER_BEAT)
+    piano = pretty_midi.Instrument(program=0)
+    for pitch, onset in zip(pitches, onset_ticks, strict=True):
+        piano.notes.append(pretty_midi.Note(
+            velocity=VELOCITY,
+            pitch=pitch,
+            start=onset * SECONDS_PER_TICK,
+            end=(onset + NOTE_DURATION_TICKS) * SECONDS_PER_TICK,
+        ))
+    midi.instruments.append(piano)
+    midi.write(str(ROOT / relative_path))
 
 
-def write_midi(relative_path, pitches, onsets):
-    track = bytearray(b"\x00\xff\x51\x03\x07\xa1\x20")  # 120 BPM
-    previous_end = 0
-    for pitch, onset in zip(pitches, onsets, strict=True):
-        assert onset >= previous_end
-        track.extend(vlq(onset - previous_end) + bytes((0x90, pitch, 80)))
-        track.extend(vlq(DURATION) + bytes((0x80, pitch, 0)))
-        previous_end = onset + DURATION
-    track.extend(b"\x00\xff\x2f\x00")
-    header = struct.pack(">4sIHHH", b"MThd", 6, 0, 1, TICKS_PER_BEAT)
-    (ROOT / relative_path).write_bytes(header + struct.pack(">4sI", b"MTrk", len(track)) + track)
+def performance_errors(variant, note_count, rng):
+    """Return per-note pitch changes, onset delays, and their manifest labels."""
+    pitch_changes = [0] * note_count
+    delays = [0] * note_count
+    pitch_error_indices = []
+
+    if variant == "pitch":
+        pitch_error_indices = rng.sample(range(note_count), 2)
+    elif variant == "late_short":
+        note_index = rng.randrange(note_count - 1)
+        delays[note_index] = rng.choice(SHORT_DELAYS_TICKS)
+    elif variant == "late_long":
+        # A multi-beat shift needs to move the following notes to preserve their order.
+        first_late_note = note_count - rng.randint(3, 6)
+        delay = rng.randint(2, 4) * TICKS_PER_BEAT + TICKS_PER_BEAT // 4
+        for note_index in range(first_late_note, note_count):
+            delays[note_index] = delay
+    elif variant == "mixed":
+        # Leave at least one on-time note between the two delayed notes.
+        first_late_note = rng.randrange(note_count - 3)
+        second_late_note = rng.randrange(first_late_note + 2, note_count - 1)
+        delays[first_late_note] = rng.choice(SHORT_DELAYS_TICKS)
+        delays[second_late_note] = rng.choice(SHORT_DELAYS_TICKS)
+        on_time_notes = [index for index, delay in enumerate(delays) if delay == 0]
+        pitch_error_indices = [rng.choice(on_time_notes), rng.choice((first_late_note, second_late_note))]
+
+    for note_index in pitch_error_indices:
+        pitch_changes[note_index] = rng.choice((-2, -1, 1, 2))
+
+    errors = []
+    for note_index, (pitch_change, delay) in enumerate(zip(pitch_changes, delays, strict=True)):
+        if pitch_change:
+            errors.append([note_index, "wrong_pitch"])
+        if delay:
+            errors.append([note_index, "late_onset"])
+    return pitch_changes, delays, errors
 
 
 def generate():
@@ -57,31 +93,18 @@ def generate():
                 exercise_id = f"{PITCH_CLASSES[key].lower()}_{family}"
                 reference = f"reference/{exercise_id}.mid"
                 pitches = [60 + key + interval for interval in intervals]
-                onsets = [i * STEP for i in range(len(pitches))]
+                onsets = [index * NOTE_SPACING_TICKS for index in range(len(pitches))]
                 write_midi(reference, pitches, onsets)
 
                 for variant in ("clean", "pitch", "late_short", "late_long", "mixed"):
-                    performance_pitches = pitches.copy()
-                    delays = [0] * len(pitches)
-                    if variant == "late_short":
-                        index = rng.randrange(len(pitches) - 1)
-                        delays[index] = rng.choice((60, 120, 180))
-                    if variant in ("late_long", "mixed"):
-                        # Shift a suffix to preserve note order and monophony.
-                        first_late = len(pitches) - rng.randint(3, 6)
-                        delay = rng.randint(2, 4) * STEP + STEP // 4
-                        delays[first_late:] = [delay] * (len(pitches) - first_late)
-                    if variant == "pitch":
-                        pitch_errors = rng.sample(range(len(pitches)), 2)
-                    elif variant == "mixed":
-                        pitch_errors = (rng.randrange(first_late), rng.randrange(first_late, len(pitches)))
-                    else:
-                        pitch_errors = ()
-                    for index in pitch_errors:
-                        performance_pitches[index] += rng.choice((-2, -1, 1, 2))
-
+                    pitch_changes, delays, errors = performance_errors(variant, len(pitches), rng)
                     performance = f"performance/{exercise_id}_{variant}.mid"
-                    performance_onsets = [onset + delay for onset, delay in zip(onsets, delays, strict=True)]
+                    performance_pitches = [
+                        pitch + change for pitch, change in zip(pitches, pitch_changes, strict=True)
+                    ]
+                    performance_onsets = [
+                        onset + delay for onset, delay in zip(onsets, delays, strict=True)
+                    ]
                     write_midi(performance, performance_pitches, performance_onsets)
                     row = {
                         "exercise_id": exercise_id,
@@ -91,18 +114,8 @@ def generate():
                         "variant": variant,
                         "reference_midi": reference,
                         "performance_midi": performance,
-                        "errors": [
-                            [index, error_type]
-                            for index, (reference_pitch, performance_pitch, delay) in enumerate(
-                                zip(pitches, performance_pitches, delays, strict=True)
-                            )
-                            for error_type, injected in (
-                                ("wrong_pitch", reference_pitch != performance_pitch),
-                                ("late_onset", delay > 0),
-                            )
-                            if injected
-                        ],
-                        "pitch_delta_semitones": [b - a for a, b in zip(pitches, performance_pitches, strict=True)],
+                        "errors": errors,
+                        "pitch_delta_semitones": pitch_changes,
                         "onset_delay_ticks": delays,
                     }
                     rows.append(row)
