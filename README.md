@@ -14,7 +14,7 @@ The manifest's top-level `metadata` lists `exercise_categories` (the values used
 
 Each row's `errors` array holds `[note_index, error_type]` pairs, indexed from zero in reference onset order. For example, `[[3, "wrong_pitch"], [3, "late_onset"]]` marks both errors on the fourth note. A clean performance has `"errors": []`.
 
-For training, load the MIDI pair and choose `wrong_pitch` or `late_onset` as the practice goal. Build one boolean per reference note by marking the indices listed for that goal as true and filling the rest with false. Use the MIDI pair and goal as model inputs and keep the remaining manifest fields as metadata or supervision.
+For each split, `PracticeDataset` loads one example per MIDI pair and practice goal listed in the manifest. The model takes the MIDI pair and goal as inputs. Each example has one boolean target per reference note, set to true when the note has the error for that goal.
 
 The manifest also records signed pitch changes in semitones and onset delays in MIDI ticks. Both MIDI files use 480 ticks per beat at 120 BPM. A short delay moves one note by 60 to 180 ticks. A long delay shifts the final three to six notes together by 2.25 to 4.25 beats, preserving note order and keeping the performance monophonic. Each reference note has one corresponding performance note.
 

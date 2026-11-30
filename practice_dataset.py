@@ -48,7 +48,7 @@ class PracticeBatch(TypedDict):
 
 
 class PracticeDataset(Dataset[PracticeExample]):
-    """Load one example per MIDI pair for a specific practice goal."""
+    """Load one example per MIDI pair and goal, using all manifest goals by default."""
 
     def __init__(
         self,
@@ -56,7 +56,7 @@ class PracticeDataset(Dataset[PracticeExample]):
         *,
         split: str,
         tokenizer: MidiTokenizer,
-        goal: str,
+        goal: str | None = None,
     ):
         #gets all performances for the split
         manifest_path = Path(manifest_path)
@@ -69,8 +69,9 @@ class PracticeDataset(Dataset[PracticeExample]):
             name: index
             for index, name in enumerate(manifest["metadata"]["error_categories"])
         }
-        if goal not in self.goal_to_id:
+        if goal is not None and goal not in self.goal_to_id:
             raise ValueError(f"Unknown practice goal {goal!r}")
+        goals = self.goal_to_id if goal is None else (goal,)
         
         self.tokenizer = tokenizer
 
@@ -84,15 +85,16 @@ class PracticeDataset(Dataset[PracticeExample]):
             reference_ids = self._tokenize_midi_with_cache(reference_path, midi_cache)
             performance_ids = self._tokenize_midi_with_cache(performance_path, midi_cache)
 
-            self.examples.append(
+            self.examples.extend(
                 PracticeExample(
                     reference_ids=reference_ids,
                     performance_ids=performance_ids,
-                    goal_id=self.goal_to_id[goal],
+                    goal_id=self.goal_to_id[practice_goal],
                     targets=self._build_targets(
-                        performance["errors"], goal, len(reference_ids), reference_path
+                        performance["errors"], practice_goal, len(reference_ids), reference_path
                     ),
                 )
+                for practice_goal in goals
             )
 
     def _load_manifest(self, path: Path) -> dict[str, Any]:
