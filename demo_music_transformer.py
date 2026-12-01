@@ -1,3 +1,5 @@
+from operator import itemgetter
+
 import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
@@ -6,81 +8,65 @@ from music_transformer import MusicTransformer
 from octuple_tokenizer import OctupleTokenizer
 from practice_dataset import PracticeDataset, collate_practice_batch
 
-# config for the training demo
-CONFIG = {
-    "epochs": 200,
-    "batch_size": 16,
-    "learning_rate": 1e-3,
-    "num_layers": 2,
-    "seed": 0,
-}
+
+CONFIG = dict(
+    epochs=200,
+    batch_size=16,
+    learning_rate=1e-3,
+    num_layers=2,
+    seed=0,
+    embed_dim=64,
+)
 
 EXAMPLE_NUMBERS = {"late_onset": (9, 10, 24, 25), "wrong_pitch": (2, 10, 22, 25)}
 
 
 def main():
     """Train one model on all goals and report validation and test results per goal."""
-    epochs = CONFIG["epochs"]
-    torch.manual_seed(CONFIG["seed"])
+
+    #pull all config vars (nasty)
+    epochs, batch_size, learning_rate, num_layers, seed, embed_dim = itemgetter(
+        "epochs", "batch_size", "learning_rate", "num_layers", "seed", "embed_dim"
+    )(CONFIG)
+    torch.manual_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     tokenizer = OctupleTokenizer()
     train = PracticeDataset(split="train", tokenizer=tokenizer)
     train_loader = DataLoader(
         train,
-        batch_size=CONFIG["batch_size"],
+        batch_size=batch_size,
         shuffle=True,
         collate_fn=collate_practice_batch,
     )
 
+    #building the model
     goal_to_id = train.goal_to_id
+    num_goals = len(goal_to_id)
     vocab_sizes = [len(vocab) for vocab in tokenizer.vocab]
     model = MusicTransformer(
-        vocab_sizes, len(goal_to_id), num_layers=CONFIG["num_layers"]
+        vocab_sizes,
+        num_goals,
+        num_layers=num_layers,
+        embedding_dim=embed_dim,
     ).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=CONFIG["learning_rate"])
+    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
 
-    # Weight error notes by the ratio of clean notes to error notes for each goal.
-    positive_weights = torch.ones(len(goal_to_id), device=device)
-    error_counts = [0] * len(goal_to_id)
-    note_counts = [0] * len(goal_to_id)
-    for example in train:
-        goal_id = example["goal_id"]
-        error_counts[goal_id] += example["targets"].sum().item()
-        note_counts[goal_id] += example["targets"].numel()
-    for goal, goal_id in goal_to_id.items():
-        errors = error_counts[goal_id]
-        notes = note_counts[goal_id]
-        weight = (notes - errors) / errors if 0 < errors < notes else 1.0
-        positive_weights[goal_id] = weight
-        print(f"Training {goal}: {errors}/{notes} error notes, positive weight {weight:.2f}")
+    positive_weights = compute_positive_weights(train, device)
 
     model.train()
+    # dunno if I like this. but trains an epoch, returns the loss, and outputs it accordingly
     for epoch in range(1, epochs + 1):
-        loss_sum = note_count = 0
-        for batch in train_loader:
-            batch = move_batch(batch, device)
-            valid = ~batch["reference_padding_mask"]
-            targets = batch["targets"][valid]
-            example_weights = positive_weights[batch["goal_ids"]]
-            # Give each real reference note its example's goal-specific weight.
-            note_weights = example_weights[:, None].expand_as(valid)[valid]
-            optimizer.zero_grad()
-            loss = F.binary_cross_entropy_with_logits(
-                model(batch)[valid], targets.float(), pos_weight=note_weights
-            )
-            loss.backward()
-            optimizer.step()
-            loss_sum += loss.item() * targets.numel()
-            note_count += targets.numel()
-
+        train_loss = train_epoch(model, train_loader, optimizer, positive_weights, device)
         if epoch % 10 == 0 or epoch == epochs:
-            print(f"Epoch {epoch} train loss {loss_sum / note_count:.4f}")
+            print(f"Epoch {epoch} train loss {train_loss:.4f}")
 
     validation = PracticeDataset(split="validation", tokenizer=tokenizer)
     test = PracticeDataset(split="test", tokenizer=tokenizer)
-    validation_logits, validation_targets, validation_goals = collect_predictions(model, validation)
-    test_logits, test_targets, test_goals = collect_predictions(model, test)
+    validation_logits, validation_targets, validation_goals = collect_predictions(
+        model, validation, batch_size=batch_size
+    )
+    test_logits, test_targets, test_goals = collect_predictions(model, test, batch_size=batch_size)
     # Choose each goal's cutoff on validation data and reuse it on the test split.
     for goal, goal_id in goal_to_id.items():
         validation_mask = validation_goals == goal_id
@@ -97,16 +83,57 @@ def main():
                     evaluate_case(model, example, example_number=number, goal=goal, cutoff=cutoff)
 
 
+def train_epoch(model, train_loader, optimizer, positive_weights, device):
+    """Train on every batch and return the average loss per unpadded note."""
+    loss_sum = note_count = 0
+    for batch in train_loader:
+        batch = move_batch(batch, device)
+        valid = ~batch["reference_padding_mask"]
+        targets = batch["targets"][valid]
+        example_weights = positive_weights[batch["goal_ids"]]
+        # Give each real reference note its example's goal-specific weight.
+        note_weights = example_weights[:, None].expand_as(valid)[valid]
+        optimizer.zero_grad()
+        loss = F.binary_cross_entropy_with_logits(
+            model(batch)[valid], targets.float(), pos_weight=note_weights
+        )
+        loss.backward()
+        optimizer.step()
+        loss_sum += loss.item() * targets.numel()
+        note_count += targets.numel()
+    return loss_sum / note_count
+
+
+def compute_positive_weights(train, device):
+    """Return each goal's ratio of clean notes to error notes for training."""
+    goal_to_id = train.goal_to_id
+    num_goals = len(goal_to_id)
+    positive_weights = torch.ones(num_goals, device=device)
+    error_counts = [0] * num_goals
+    note_counts = [0] * num_goals
+    for example in train:
+        goal_id = example["goal_id"]
+        error_counts[goal_id] += example["targets"].sum().item()
+        note_counts[goal_id] += example["targets"].numel()
+    for goal, goal_id in goal_to_id.items():
+        errors = error_counts[goal_id]
+        notes = note_counts[goal_id]
+        weight = (notes - errors) / errors if 0 < errors < notes else 1.0
+        positive_weights[goal_id] = weight
+        print(f"Training {goal}: {errors}/{notes} error notes, positive weight {weight:.2f}")
+    return positive_weights
+
+
 def move_batch(batch, device):
     """Move every tensor in a batch to the device where the model runs."""
     return {name: tensor.to(device) for name, tensor in batch.items()}
 
 
 @torch.inference_mode()
-def collect_predictions(model, dataset):
+def collect_predictions(model, dataset, *, batch_size):
     """Return aligned logits, labels, and goal IDs for every unpadded reference note."""
     loader = DataLoader(
-        dataset, batch_size=CONFIG["batch_size"], collate_fn=collate_practice_batch
+        dataset, batch_size=batch_size, collate_fn=collate_practice_batch
     )
     model.eval()
     device = next(model.parameters()).device
