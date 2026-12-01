@@ -15,7 +15,7 @@ SECONDS_PER_TICK = 60 / (TEMPO_BPM * TICKS_PER_BEAT)
 SHORT_DELAYS_TICKS = (60, 120, 180)
 LATE_THRESHOLD_TICKS = 60
 BASE_VARIANTS = ("clean", "pitch", "late_short", "late_long", "mixed")
-TRAIN_VARIANTS = ("clean", "near_miss", "pitch", "timing", "mixed")
+TRAIN_VARIANTS = ("pitch", "timing", "mixed")
 EXTRA_TAKES_PER_VARIANT = 4
 VELOCITY = 80
 PITCH_CLASSES = "C C-sharp D E-flat E F F-sharp G A-flat A B-flat B".split()
@@ -99,11 +99,7 @@ def training_take(variant, take_index, note_count, rng):
     delays = [0] * note_count
     durations = rng.choices((120, 150, 180, 210, 240), k=note_count)
 
-    if variant == "near_miss":
-        # One tokenizer position late, below the two-position error threshold.
-        for index in rng.sample(note_indices, rng.randint(1, 5)):
-            delays[index] = 30
-    elif variant in ("timing", "mixed"):
+    if variant in ("timing", "mixed"):
         count = rng.randint(1, 5)
         if take_index % 2:
             # A local timing drift that recovers before the end of the exercise.
