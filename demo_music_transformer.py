@@ -15,8 +15,8 @@ personal notes on this training loop:
 """
 
 CONFIG = dict(
-    epochs=200,
     batch_size=16,
+    epochs=200,
     learning_rate=1e-3,
     num_layers=2,
     num_heads=4,
@@ -28,36 +28,52 @@ EXAMPLE_NUMBERS = {"late_onset": (9, 10, 24, 25), "wrong_pitch": (2, 10, 22, 25)
 
 
 def main():
-    """Train one model on all goals and report validation and test results per goal."""
-    model, test, cutoffs = train_model(**CONFIG)
-    test_logits, test_targets, test_goals = collect_predictions(
-        model, test, batch_size=CONFIG["batch_size"]
-    )
-    for goal, goal_id in test.goal_to_id.items():
-        mask = test_goals == goal_id
-        print_metrics(f"Test {goal}", test_logits[mask], test_targets[mask], cutoffs[goal])
-        for number in EXAMPLE_NUMBERS.get(goal, ()):
-            test_example(model, test, cutoffs, number, goal=goal)
+    """Train the model, report validation metrics, and inspect selected test examples."""
 
+    #do some magic with the config
+    training_config = CONFIG.copy()
+    batch_size = training_config.pop("batch_size")
 
-def train_model(*, epochs, batch_size, learning_rate, num_layers, seed, embed_dim, num_heads=4):
-    """Return the trained model, test dataset, and validation cutoffs by goal."""
-    torch.manual_seed(seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
+    #declare tokenizer
     tokenizer = OctupleTokenizer()
-    train = PracticeDataset(split="train", tokenizer=tokenizer)
-    train_loader = DataLoader(
-        train,
+
+    #train
+    train_loader = load_data("train", batch_size=batch_size, tokenizer=tokenizer)
+    model = train_model(train_loader, **training_config)
+
+    #determine the best cutoff using validation data
+    validation_loader = load_data("validation", batch_size=batch_size, tokenizer=tokenizer)
+    cutoffs = determine_cutoffs(model, validation_loader)
+
+    #run test cases
+    test_loader = load_data("test", batch_size=batch_size, tokenizer=tokenizer)
+    for goal, numbers in EXAMPLE_NUMBERS.items():
+        for number in numbers:
+            test_example(model, test_loader, cutoffs, number, goal=goal)
+
+
+def load_data(split, *, batch_size, tokenizer):
+    """Build a loader for one split, shuffling only the training split."""
+    dataset = PracticeDataset(split=split, tokenizer=tokenizer)
+    return DataLoader(
+        dataset,
         batch_size=batch_size,
-        shuffle=True,
+        shuffle=split == "train",
         collate_fn=collate_practice_batch,
     )
 
+
+def train_model(
+    train_loader, *, epochs, learning_rate, num_layers, seed, embed_dim, num_heads=4
+):
+    """Train from the supplied loader and return the model."""
+    torch.manual_seed(seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
     #building the model
-    goal_to_id = train.goal_to_id
-    num_goals = len(goal_to_id)
-    vocab_sizes = [len(vocab) for vocab in tokenizer.vocab]
+    train = train_loader.dataset
+    num_goals = len(train.goal_to_id)
+    vocab_sizes = [len(vocab) for vocab in train.tokenizer.vocab]
     model = MusicTransformer(
         vocab_sizes,
         num_goals,
@@ -78,25 +94,30 @@ def train_model(*, epochs, batch_size, learning_rate, num_layers, seed, embed_di
         if epoch % 10 == 0 or epoch == epochs:
             print(f"Epoch {epoch} train loss {train_loss:.4f}")
 
-    validation = PracticeDataset(split="validation", tokenizer=tokenizer)
+    return model
+
+
+def determine_cutoffs(model, validation_loader):
+    """Select and report the best validation F1 cutoff for each practice goal."""
     validation_logits, validation_targets, validation_goals = collect_predictions(
-        model, validation, batch_size=batch_size
+        model, validation_loader
     )
 
     cutoffs = {}
-    for goal, goal_id in goal_to_id.items():
+    for goal, goal_id in validation_loader.dataset.goal_to_id.items():
         validation_mask = validation_goals == goal_id
         logits, targets = validation_logits[validation_mask], validation_targets[validation_mask]
         cutoff = best_f1_cutoff(logits, targets)
         cutoffs[goal] = cutoff
         print_metrics(f"Validation {goal}", logits, targets, cutoff)
 
-    test = PracticeDataset(split="test", tokenizer=tokenizer)
-    return model, test, cutoffs
+    return cutoffs
 
 
-def test_example(model, test, cutoffs, example_number, *, goal):
+@torch.inference_mode()
+def test_example(model, test_loader, cutoffs, example_number, *, goal):
     """Print predictions for a one-based test example within the selected goal."""
+    test = test_loader.dataset
     if goal not in test.goal_to_id:
         raise ValueError(f"Unknown practice goal {goal!r}")
 
@@ -105,10 +126,24 @@ def test_example(model, test, cutoffs, example_number, *, goal):
     if not 1 <= example_number <= len(examples):
         raise ValueError(f"Example number for {goal!r} must be between 1 and {len(examples)}")
 
-    evaluate_case(
-        model, examples[example_number - 1], example_number=example_number,
-        goal=goal, cutoff=cutoffs[goal],
+    example = examples[example_number - 1]
+    model.eval()
+    device = next(model.parameters()).device
+    batch = move_batch(collate_practice_batch([example]), device)
+    logits = model(batch)[0]
+    scores = logits.sigmoid()
+    predictions = logits >= cutoffs[goal]
+
+    error_label, correct_label = (
+        ("late", "on time") if goal == "late_onset" else ("wrong pitch", "correct pitch")
     )
+    print(f"\nTest example {example_number} ({goal})")
+    print(f"{'Note':>4}  {'Actual':<13}  {'Predicted':<13}  {'Error score':>11}")
+    notes = zip(example["targets"].tolist(), predictions.tolist(), scores.tolist(), strict=True)
+    for note, (target, prediction, score) in enumerate(notes, start=1):
+        actual = error_label if target else correct_label
+        predicted = error_label if prediction else correct_label
+        print(f"{note:>4}  {actual:<13}  {predicted:<13}  {score:>11.3f}")
 
 
 def train_epoch(model, train_loader, optimizer, positive_weights, device):
@@ -158,11 +193,8 @@ def move_batch(batch, device):
 
 
 @torch.inference_mode()
-def collect_predictions(model, dataset, *, batch_size):
+def collect_predictions(model, loader):
     """Return aligned logits, labels, and goal IDs for every unpadded reference note."""
-    loader = DataLoader(
-        dataset, batch_size=batch_size, collate_fn=collate_practice_batch
-    )
     model.eval()
     device = next(model.parameters()).device
     logits, targets, goal_ids = [], [], []
@@ -207,28 +239,6 @@ def print_metrics(label, logits, targets, cutoff):
         f"Precision {precision:.1%}, recall {recall:.1%}, error F1 {f1:.3f}, "
         f"TP {true_positive}, FP {flagged - true_positive}, FN {errors - true_positive}"
     )
-
-
-@torch.inference_mode()
-def evaluate_case(model, example, *, example_number, goal, cutoff):
-    """Print each note's actual label, predicted label, and error score for one example."""
-    model.eval()
-    device = next(model.parameters()).device
-    batch = move_batch(collate_practice_batch([example]), device)
-    logits = model(batch)[0]
-    scores = logits.sigmoid()
-    predictions = logits >= cutoff
-
-    error_label, correct_label = (
-        ("late", "on time") if goal == "late_onset" else ("wrong pitch", "correct pitch")
-    )
-    print(f"\nTest example {example_number} ({goal})")
-    print(f"{'Note':>4}  {'Actual':<13}  {'Predicted':<13}  {'Error score':>11}")
-    notes = zip(example["targets"].tolist(), predictions.tolist(), scores.tolist(), strict=True)
-    for note, (target, prediction, score) in enumerate(notes, start=1):
-        actual = error_label if target else correct_label
-        predicted = error_label if prediction else correct_label
-        print(f"{note:>4}  {actual:<13}  {predicted:<13}  {score:>11.3f}")
 
 
 if __name__ == "__main__":
