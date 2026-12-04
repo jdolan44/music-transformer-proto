@@ -1,5 +1,3 @@
-from operator import itemgetter
-
 import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
@@ -21,6 +19,7 @@ CONFIG = dict(
     batch_size=16,
     learning_rate=1e-3,
     num_layers=2,
+    num_heads=4,
     seed=0,
     embed_dim=64,
 )
@@ -30,11 +29,19 @@ EXAMPLE_NUMBERS = {"late_onset": (9, 10, 24, 25), "wrong_pitch": (2, 10, 22, 25)
 
 def main():
     """Train one model on all goals and report validation and test results per goal."""
+    model, test, cutoffs = train_model(**CONFIG)
+    test_logits, test_targets, test_goals = collect_predictions(
+        model, test, batch_size=CONFIG["batch_size"]
+    )
+    for goal, goal_id in test.goal_to_id.items():
+        mask = test_goals == goal_id
+        print_metrics(f"Test {goal}", test_logits[mask], test_targets[mask], cutoffs[goal])
+        for number in EXAMPLE_NUMBERS.get(goal, ()):
+            test_example(model, test, cutoffs, number, goal=goal)
 
-    #pull all config vars (nasty)
-    epochs, batch_size, learning_rate, num_layers, seed, embed_dim = itemgetter(
-        "epochs", "batch_size", "learning_rate", "num_layers", "seed", "embed_dim"
-    )(CONFIG)
+
+def train_model(*, epochs, batch_size, learning_rate, num_layers, seed, embed_dim, num_heads=4):
+    """Return the trained model, test dataset, and validation cutoffs by goal."""
     torch.manual_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -55,6 +62,7 @@ def main():
         vocab_sizes,
         num_goals,
         num_layers=num_layers,
+        num_heads=num_heads,
         embedding_dim=embed_dim,
     ).to(device)
 
@@ -70,27 +78,37 @@ def main():
         if epoch % 10 == 0 or epoch == epochs:
             print(f"Epoch {epoch} train loss {train_loss:.4f}")
 
-    #get validation and test splits, and predict on both.
     validation = PracticeDataset(split="validation", tokenizer=tokenizer)
-    test = PracticeDataset(split="test", tokenizer=tokenizer)
-    validation_logits, validation_targets, validation_goals = collect_predictions(model, validation, batch_size=batch_size)
-    test_logits, test_targets, test_goals = collect_predictions(model, test, batch_size=batch_size)
+    validation_logits, validation_targets, validation_goals = collect_predictions(
+        model, validation, batch_size=batch_size
+    )
 
-    # Choose each goal's cutoff on validation data and reuse it on the test split. UGLY!!!
-    # make a separate function for testing an example.
+    cutoffs = {}
     for goal, goal_id in goal_to_id.items():
         validation_mask = validation_goals == goal_id
         logits, targets = validation_logits[validation_mask], validation_targets[validation_mask]
         cutoff = best_f1_cutoff(logits, targets)
+        cutoffs[goal] = cutoff
         print_metrics(f"Validation {goal}", logits, targets, cutoff)
 
-        test_mask = test_goals == goal_id
-        print_metrics(f"Test {goal}", test_logits[test_mask], test_targets[test_mask], cutoff)
-        if goal in EXAMPLE_NUMBERS:
-            examples = (example for example in test if example["goal_id"] == goal_id)
-            for number, example in enumerate(examples, start=1):
-                if number in EXAMPLE_NUMBERS[goal]:
-                    evaluate_case(model, example, example_number=number, goal=goal, cutoff=cutoff)
+    test = PracticeDataset(split="test", tokenizer=tokenizer)
+    return model, test, cutoffs
+
+
+def test_example(model, test, cutoffs, example_number, *, goal):
+    """Print predictions for a one-based test example within the selected goal."""
+    if goal not in test.goal_to_id:
+        raise ValueError(f"Unknown practice goal {goal!r}")
+
+    goal_id = test.goal_to_id[goal]
+    examples = [example for example in test if example["goal_id"] == goal_id]
+    if not 1 <= example_number <= len(examples):
+        raise ValueError(f"Example number for {goal!r} must be between 1 and {len(examples)}")
+
+    evaluate_case(
+        model, examples[example_number - 1], example_number=example_number,
+        goal=goal, cutoff=cutoffs[goal],
+    )
 
 
 def train_epoch(model, train_loader, optimizer, positive_weights, device):
