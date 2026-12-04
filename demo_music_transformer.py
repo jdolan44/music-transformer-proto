@@ -8,6 +8,13 @@ from music_transformer import MusicTransformer
 from octuple_tokenizer import OctupleTokenizer
 from practice_dataset import PracticeDataset, collate_practice_batch
 
+"""
+personal notes on this training loop:
+- it's doing a lot for me to pinpoint the exact issues. 
+- Figure out what's too fancy (ex. f1 cutoff based on validation set)
+- be one with the data! better data is a better starting place
+- is the model better to integrate each note with its reference? or place them next to each other?
+"""
 
 CONFIG = dict(
     epochs=200,
@@ -50,8 +57,10 @@ def main():
         num_layers=num_layers,
         embedding_dim=embed_dim,
     ).to(device)
+
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
 
+    #making trainign weights for each goal. (hopefully punishes wrong notes more)
     positive_weights = compute_positive_weights(train, device)
 
     model.train()
@@ -61,13 +70,14 @@ def main():
         if epoch % 10 == 0 or epoch == epochs:
             print(f"Epoch {epoch} train loss {train_loss:.4f}")
 
+    #get validation and test splits, and predict on both.
     validation = PracticeDataset(split="validation", tokenizer=tokenizer)
     test = PracticeDataset(split="test", tokenizer=tokenizer)
-    validation_logits, validation_targets, validation_goals = collect_predictions(
-        model, validation, batch_size=batch_size
-    )
+    validation_logits, validation_targets, validation_goals = collect_predictions(model, validation, batch_size=batch_size)
     test_logits, test_targets, test_goals = collect_predictions(model, test, batch_size=batch_size)
-    # Choose each goal's cutoff on validation data and reuse it on the test split.
+
+    # Choose each goal's cutoff on validation data and reuse it on the test split. UGLY!!!
+    # make a separate function for testing an example.
     for goal, goal_id in goal_to_id.items():
         validation_mask = validation_goals == goal_id
         logits, targets = validation_logits[validation_mask], validation_targets[validation_mask]
